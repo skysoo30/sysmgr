@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sysmgr"
+version = "1.0.0"
+description = "Windows PC 및 서버 환경 조회용 시스템 유지관리 도구 (1차)"
+requires-python = ">=3.11"
+dependencies = [
+    "psutil>=6.0.0",
+    "openpyxl>=3.1.2",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
