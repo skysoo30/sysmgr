@@ -12,11 +12,29 @@ from typing import Optional
 
 import psutil
 
+from sysmgr.collectors.installed_apps import InstalledVersion, read_installed_versions
 from sysmgr.core.interfaces import BaseCollector, ProgressCallback
 from sysmgr.core.models import INSTALLED, NOT_INSTALLED, UNKNOWN, DevEnvItem
 from sysmgr.core.safety import get_tool_runtime_roots, is_tool_runtime_path, safe_run_command
 
 _VERSION_RE = re.compile(r"(\d+\.\d+(?:\.\d+)*(?:[-+._a-zA-Z0-9]*)?)")
+_REGISTRATION_NAMES = {
+    "Python": r"Python\s+\d.*", "PostgreSQL": r"PostgreSQL(?:\s+\d.*)?",
+    "IIS": r"(?:Microsoft\s+)?(?:IIS|Internet Information Services)(?:\s+\d.*)?",
+    "Java": r"(?:Java|JDK|JRE|OpenJDK|Eclipse Temurin|Microsoft Build of OpenJDK|Zulu|Amazon Corretto|BellSoft Liberica).*",
+    "Node.js": r"Node\.js(?:\s+\d.*)?", "npm": r"npm(?:\s+\d.*)?", "Git": r"Git(?:\s+(?:version\s+)?\d.*)?",
+    "Apache HTTP Server": r"Apache(?: HTTP Server| Lounge| HTTPD)(?:\s+.*)?",
+    "Apache Tomcat": r"Apache Tomcat(?:\s+.*)?", "MySQL": r"MySQL Server(?:\s+.*)?",
+    "MariaDB": r"MariaDB(?:\s+\d.*| Server.*)?", "PHP": r"PHP(?:\s+\d.*)?",
+    ".NET SDK": r"(?:Microsoft\s+)?\.NET SDK(?:\s+.*)?",
+    ".NET Runtime (Microsoft.NETCore.App)": r"(?:Microsoft\s+)?\.NET Runtime(?:\s+.*)?",
+    ".NET Runtime (Microsoft.WindowsDesktop.App)": r"(?:Microsoft\s+)?(?:Windows Desktop Runtime|\.NET Desktop Runtime|\.NET Windows Desktop Runtime)(?:\s+.*)?",
+    ".NET Runtime (Microsoft.AspNetCore.App)": r"(?:Microsoft\s+)?ASP\.NET Core(?: Runtime| Shared Framework)(?:\s+.*)?",
+    ".NET Framework": r"(?:Microsoft\s+)?\.NET Framework(?:\s+\d.*)?",
+    "Nginx": r"nginx(?:\s+.*)?", "Docker": r"Docker(?: Desktop)?(?:\s+\d.*)?",
+    "Go": r"Go(?: Programming Language)?(?:\s+go?\d.*|\s+\d.*)?", "CMake": r"CMake(?:\s+.*)?",
+    "OpenSSL": r"(?:OpenSSL|Win(?:32|64) OpenSSL)(?:\s+.*)?", "Redis": r"Redis(?:\s+.*)?",
+}
 
 
 def _norm(path: Path | str) -> str:
@@ -42,6 +60,17 @@ def _read_reg_dword(root: int, subkey: str, value_name: str, wow_flag: int = win
             return int(val)
     except (OSError, ValueError, TypeError):
         return None
+
+
+def _read_registered_version(root: int, subkey: str, value_name: str, wow_flag: int) -> str:
+    try:
+        with winreg.OpenKey(root, subkey, 0, winreg.KEY_READ | wow_flag) as key:
+            value, _ = winreg.QueryValueEx(key, value_name)
+            return str(value or "").strip() or "-"
+    except FileNotFoundError:
+        return "-"
+    except OSError:
+        return UNKNOWN
 
 
 def _enum_subkeys(root: int, subkey: str, wow_flag: int = winreg.KEY_WOW64_64KEY) -> list[str]:
@@ -150,7 +179,56 @@ def _match_services(services: list[dict[str, str]], keywords: tuple[str, ...]) -
 
 def _extract_version(text: str) -> str:
     m = _VERSION_RE.search(text or "")
-    return m.group(1) if m else (text.strip() or UNKNOWN)
+    return m.group(1) if m else UNKNOWN
+
+
+def _postgres_version(base_dir: str) -> str:
+    if base_dir in ("-", UNKNOWN):
+        return UNKNOWN
+    executable = Path(base_dir) / "bin" / "postgres.exe"
+    if not executable.is_file():
+        return UNKNOWN
+    code, stdout, stderr = safe_run_command([str(executable), "--version"], timeout=3.0)
+    return _extract_version(stdout or stderr) if code == 0 else UNKNOWN
+
+
+def _actual_file_version(executable: Path) -> str:
+    import win32api
+
+    try:
+        info = win32api.GetFileVersionInfo(str(executable), "\\")
+    except (OSError, win32api.error):
+        return UNKNOWN
+    version_ms, version_ls = info["FileVersionMS"], info["FileVersionLS"]
+    if not (version_ms or version_ls):
+        return UNKNOWN
+    return f"{version_ms >> 16}.{version_ms & 0xffff}.{version_ls >> 16}.{version_ls & 0xffff}"
+
+
+def _match_registered_version(item: DevEnvItem, entries: list[InstalledVersion], incomplete: bool) -> str:
+    """동일 제품의 등록 정보를 경로로 연결하고, 경로가 없으면 일치하는 버전만 사용한다."""
+    pattern = _REGISTRATION_NAMES.get(item.product_name)
+    if not pattern:
+        return "-"
+    install_path = Path(_norm(item.install_path)) if item.install_path not in ("-", "", UNKNOWN) else None
+    matched_paths: dict[int, set[str]] = {}
+    matched_versions: set[str] = set()
+    for entry in entries:
+        if not re.fullmatch(pattern, entry.name, re.IGNORECASE):
+            continue
+        if entry.location and install_path is not None:
+            registered_path = Path(_norm(entry.location.strip('"')))
+            if install_path.is_relative_to(registered_path):
+                matched_paths.setdefault(len(registered_path.parts), set()).add(entry.version)
+        elif entry.version not in ("-", UNKNOWN) and entry.version.casefold() == item.version.casefold():
+            matched_versions.add(entry.version)
+
+    versions = matched_paths[max(matched_paths)] if matched_paths else matched_versions
+    if item.version in versions:
+        return item.version
+    if len(versions) == 1:
+        return next(iter(versions))
+    return UNKNOWN if versions or incomplete else "-"
 
 
 def _program_roots() -> list[Path]:
@@ -194,10 +272,16 @@ class DevEnvCollector(BaseCollector):
         items.extend(self._collect_dotnet())
         items.extend(self._collect_other_tools(services))
 
+        registrations, incomplete = read_installed_versions()
+        for item in items:
+            if item.installed and item.registered_version == "-":
+                item.registered_version = _match_registered_version(item, registrations, incomplete)
+
         return items
 
     def _collect_python(self, runtime_roots: set[str]) -> list[DevEnvItem]:
         candidates: list[Path] = []
+        registrations: dict[str, str] = {}
 
         # 1) py launcher (-0p)
         code, out, _ = safe_run_command(["py.exe", "-0p"], timeout=3.0)
@@ -225,6 +309,10 @@ class DevEnvCollector(BaseCollector):
                             exe_path = str(Path(folder) / "python.exe")
                     if exe_path:
                         candidates.append(Path(exe_path))
+                        version = _read_registered_version(hive, rf"{base}\{ver}", "Version", wow)
+                        key = _norm(exe_path)
+                        if registrations.get(key, "-") in ("-", UNKNOWN):
+                            registrations[key] = version
 
         # 4) 일반적인 사용자/시스템 경로 패턴
         local_app = os.environ.get("LOCALAPPDATA", "")
@@ -250,6 +338,8 @@ class DevEnvCollector(BaseCollector):
             # 관리 도구 자체에 포함된 Python / 전용 가상환경 제외
             if is_tool_runtime_path(exe, runtime_roots):
                 continue
+            if any((directory / "pyvenv.cfg").is_file() for directory in (exe.parent, exe.parent.parent)):
+                continue
             if norm in seen:
                 continue
             seen.add(norm)
@@ -263,6 +353,7 @@ class DevEnvCollector(BaseCollector):
                     installed=True,
                     status_text=INSTALLED,
                     version=ver,
+                    registered_version=registrations.get(norm, "-"),
                     install_path=str(exe),
                 )
             )
@@ -286,15 +377,19 @@ class DevEnvCollector(BaseCollector):
         for wow in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
             base = r"SOFTWARE\PostgreSQL\Installations"
             for sub in _enum_subkeys(winreg.HKEY_LOCAL_MACHINE, base, wow):
-                ver = _read_reg_str(winreg.HKEY_LOCAL_MACHINE, rf"{base}\{sub}", "Version", wow) or UNKNOWN
+                ver = _read_registered_version(winreg.HKEY_LOCAL_MACHINE, rf"{base}\{sub}", "Version", wow)
                 bdir = _read_reg_str(winreg.HKEY_LOCAL_MACHINE, rf"{base}\{sub}", "Base Directory", wow) or "-"
                 key = _norm(bdir) if bdir != "-" else sub
+                existing = found.get(key)
+                if existing and ver in ("-", UNKNOWN):
+                    continue
                 found[key] = DevEnvItem(
                     category="Database",
                     product_name="PostgreSQL",
                     installed=True,
                     status_text=INSTALLED,
-                    version=ver,
+                    version=UNKNOWN,
+                    registered_version=ver,
                     install_path=bdir,
                     service_name=svc_name,
                     service_status=svc_status,
@@ -313,14 +408,12 @@ class DevEnvCollector(BaseCollector):
             key = _norm(base_dir)
             if key in found:
                 continue
-            rc, out, err = safe_run_command([str(exe), "--version"], timeout=3.0)
-            ver = _extract_version(out or err) if rc == 0 else UNKNOWN
             found[key] = DevEnvItem(
                 category="Database",
                 product_name="PostgreSQL",
                 installed=True,
                 status_text=INSTALLED,
-                version=ver,
+                version=UNKNOWN,
                 install_path=str(base_dir),
                 service_name=svc_name,
                 service_status=svc_status,
@@ -337,6 +430,8 @@ class DevEnvCollector(BaseCollector):
                     service_status=svc_status,
                 )
             ]
+        for item in found.values():
+            item.version = _postgres_version(item.install_path)
         return list(found.values())
 
     def _collect_iis(self, services: list[dict[str, str]]) -> list[DevEnvItem]:
@@ -358,7 +453,8 @@ class DevEnvCollector(BaseCollector):
                     product_name="IIS",
                     installed=True,
                     status_text=INSTALLED,
-                    version=ver_str,
+                    version=_actual_file_version(Path(install_path) / "w3wp.exe") if install_path else UNKNOWN,
+                    registered_version=ver_str,
                     install_path=install_path or "-",
                     service_name=svc_name,
                     service_status=svc_status,
@@ -411,7 +507,7 @@ class DevEnvCollector(BaseCollector):
             seen.add(norm)
             rc, out, err = safe_run_command([str(exe), "-version"], timeout=4.0)
             raw = err or out
-            ver = _extract_version(raw) if rc == 0 or raw else UNKNOWN
+            ver = _extract_version(raw) if rc == 0 else UNKNOWN
             results.append(
                 DevEnvItem(
                     category="Runtime",
@@ -496,7 +592,7 @@ class DevEnvCollector(BaseCollector):
                                 install_path=str(npm_cmd if npm_cmd.exists() else npm_pkg.parent),
                             )
                         )
-                except OSError:
+                except (OSError, ValueError):
                     pass
 
         for npm_cmd in _where_all("npm.cmd"):
@@ -509,7 +605,7 @@ class DevEnvCollector(BaseCollector):
             if npm_pkg.exists():
                 try:
                     npm_ver = str(json.loads(npm_pkg.read_text(encoding="utf-8")).get("version") or UNKNOWN)
-                except OSError:
+                except (OSError, ValueError):
                     pass
             if npm_ver == UNKNOWN:
                 rc, out, _ = safe_run_command(["cmd.exe", "/c", str(npm_cmd), "--version"], timeout=4.0)
@@ -673,7 +769,7 @@ class DevEnvCollector(BaseCollector):
                             if m:
                                 ver = m.group(1).strip()
                             break
-            except OSError:
+            except (OSError, zipfile.BadZipFile):
                 pass
 
             results.append(
@@ -733,7 +829,7 @@ class DevEnvCollector(BaseCollector):
             raw = out or err
             if "mariadb" in raw.lower():
                 continue
-            ver = _extract_version(raw) if rc == 0 or raw else UNKNOWN
+            ver = _extract_version(raw) if rc == 0 else UNKNOWN
             results.append(
                 DevEnvItem(
                     category="Database",
@@ -784,7 +880,7 @@ class DevEnvCollector(BaseCollector):
             seen.add(base_norm)
             rc, out, err = safe_run_command([str(exe), "--version"], timeout=3.0)
             raw = out or err
-            ver = _extract_version(raw) if rc == 0 or raw else UNKNOWN
+            ver = _extract_version(raw) if rc == 0 else UNKNOWN
             results.append(
                 DevEnvItem(
                     category="Database",
@@ -913,7 +1009,8 @@ class DevEnvCollector(BaseCollector):
                     product_name=".NET Framework",
                     installed=True,
                     status_text=INSTALLED,
-                    version=fw_ver,
+                    version=_actual_file_version(Path(fw_path) / "clr.dll"),
+                    registered_version=fw_ver,
                     install_path=fw_path,
                 )
             )
@@ -949,7 +1046,7 @@ class DevEnvCollector(BaseCollector):
                     continue
                 seen.add(norm)
                 rc, out, err = safe_run_command([str(exe), *ver_args], timeout=3.0)
-                ver = _extract_version(out or err) if rc == 0 or (out or err) else UNKNOWN
+                ver = _extract_version(out or err) if rc == 0 else UNKNOWN
                 results.append(
                     DevEnvItem(
                         category=cat,

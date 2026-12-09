@@ -174,20 +174,15 @@ class PythonDjangoInspector(BaseProjectInspector):
 
         if venv_dir is not None:
             cfg = _parse_pyvenv_cfg(venv_dir)
-            if "version" in cfg:
-                py_ver = cfg["version"]
-            elif "version_info" in cfg:
-                py_ver = cfg["version_info"]
-
             py_exe = _find_venv_python(venv_dir)
             if py_exe:
                 py_exe_str = str(py_exe)
-                if py_ver == UNKNOWN:
-                    rc, out, err = safe_run_command([str(py_exe), "--version"], timeout=3.0)
-                    if rc == 0:
-                        m = re.search(r"(\d+\.\d+\.\d+)", out or err)
-                        if m:
-                            py_ver = m.group(1)
+                rc, out, err = safe_run_command([str(py_exe), "--version"], timeout=3.0)
+                match = re.search(r"\bPython\s+(\d+\.\d+\.\d+\S*)", out or err)
+                if rc == 0 and match:
+                    py_ver = match.group(1)
+            else:
+                py_ver = cfg.get("version") or cfg.get("version_info") or UNKNOWN
 
             libraries = _read_dist_info_libraries(venv_dir)
 

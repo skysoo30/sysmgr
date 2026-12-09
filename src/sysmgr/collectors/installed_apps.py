@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import winreg
-from typing import Optional
+from pathlib import PureWindowsPath
+from typing import NamedTuple, Optional
 
 from sysmgr.core.interfaces import BaseCollector, ProgressCallback
 from sysmgr.core.models import UNKNOWN, InstalledAppItem
@@ -14,6 +15,57 @@ _UNINSTALL_PATHS = [
     (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", winreg.KEY_WOW64_32KEY, "32-bit", "HKLM(32)"),
     (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", 0, "사용자", "HKCU"),
 ]
+
+
+class InstalledVersion(NamedTuple):
+    name: str
+    version: str
+    location: str
+
+
+def _registration_location(key: winreg.HKEYType) -> str:
+    location = _read_value(key, "InstallLocation")
+    if location:
+        return location
+    icon = re.fullmatch(r'\s*"?([^"\r\n]+?\.exe)"?(?:\s*,\s*-?\d+)?\s*', _read_value(key, "DisplayIcon"), re.IGNORECASE)
+    if icon and PureWindowsPath(icon.group(1)).is_absolute():
+        return str(PureWindowsPath(icon.group(1)).parent)
+    return ""
+
+
+def read_installed_versions() -> tuple[list[InstalledVersion], bool]:
+    """프로그램 등록 버전을 읽고 레지스트리 조회가 불완전했는지 반환한다."""
+    entries: list[InstalledVersion] = []
+    incomplete = False
+    for hive, subkey_path, wow_flag, _, _ in _UNINSTALL_PATHS:
+        access = winreg.KEY_READ | wow_flag
+        try:
+            with winreg.OpenKey(hive, subkey_path, 0, access) as root:
+                for index in range(winreg.QueryInfoKey(root)[0]):
+                    try:
+                        with winreg.OpenKey(root, winreg.EnumKey(root, index), 0, access) as key:
+                            name = _read_value(key, "DisplayName")
+                            if not name or _read_value(key, "ParentKeyName"):
+                                continue
+                            if _read_value(key, "ReleaseType").lower() in {"update", "hotfix", "security update"}:
+                                continue
+                            try:
+                                version, _ = winreg.QueryValueEx(key, "DisplayVersion")
+                                version = str(version or "").strip() or "-"
+                            except FileNotFoundError:
+                                version = "-"
+                            except OSError:
+                                version = UNKNOWN
+                            entries.append(InstalledVersion(name, version, _registration_location(key)))
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        incomplete = True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            incomplete = True
+    return entries, incomplete
 
 
 def _read_value(key: winreg.HKEYType, name: str) -> str:

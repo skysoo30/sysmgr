@@ -6,7 +6,7 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
-from tkinter import font
+from tkinter import font, ttk
 from unittest.mock import patch
 
 from sysmgr.core.config_store import ConfigStore
@@ -22,6 +22,13 @@ from sysmgr.core.models import (
     WindowsUpdateItem,
 )
 from sysmgr.ui.main_window import MainWindow
+from sysmgr.ui.widgets.scrollable_frame import ScrollableFrame
+
+
+def descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from descendants(child)
 
 
 class TestGuiSmoke(unittest.TestCase):
@@ -62,6 +69,7 @@ class TestGuiSmoke(unittest.TestCase):
                     ],
                     dev_envs=[
                         DevEnvItem("Python", "Python", True, INSTALLED, "3.13.14", r"C:\Python313\python.exe"),
+                        DevEnvItem("Database", "PostgreSQL", True, INSTALLED, "17.10", registered_version="17.10-2"),
                     ],
                     projects=[
                         ProjectInfo(
@@ -81,6 +89,11 @@ class TestGuiSmoke(unittest.TestCase):
                 )
                 win.apply_snapshot(snapshot)
                 root.update_idletasks()
+
+                dev_table = win.views["dev_env"].table
+                dev_table.search_var.set("17.10-2")
+                row, = dev_table.tree.get_children()
+                self.assertEqual(dev_table.tree.item(row, "values")[3:5], ("17.10", "17.10-2"))
 
                 # 정렬 및 검색 테스트
                 apps_table = win.views["updates_apps"].apps_table  # type: ignore[attr-defined]
@@ -207,17 +220,99 @@ class TestGuiScanRegression(unittest.TestCase):
         view.kpi_cpu["val"].set("물리 128코어 / 논리 256스레드")
         self.root.update()
 
-        def descendants(widget):
-            for child in widget.winfo_children():
-                yield child
-                yield from descendants(child)
-
         label = next(
             w for w in descendants(view)
             if isinstance(w, tk.Label) and str(w.cget("textvariable")) == str(view.kpi_cpu["val"])
         )
         self.assertLess(int(label.cget("wraplength")), label.winfo_width())
         self.assertGreater(label.winfo_height(), font.Font(root=self.root, font=label.cget("font")).metrics("linespace"))
+
+    def test_drive_dialog_selection_cancel_and_duplicate_paths(self) -> None:
+        self.root.deiconify()
+        self.win.app_config.search_roots = ["c:/"]
+        self.store.save(self.win.app_config)
+
+        def open_dialog():
+            with patch("sysmgr.ui.views.projects_view._get_available_drives", return_value=["C:\\", "D:\\", "E:\\", "F:\\"]):
+                self.projects._pick_drive_dialog()
+            return next(child for child in self.root.winfo_children() if isinstance(child, tk.Toplevel))
+
+        dialog = open_dialog()
+        controls = {w.cget("text"): w for w in descendants(dialog) if isinstance(w, (ttk.Button, ttk.Checkbutton))}
+        self.assertTrue(controls["C:\\ (등록됨)"].instate(["disabled", "selected"]))
+        self.assertTrue(controls["선택 추가"].instate(["disabled"]))
+        controls["전체 선택"].invoke()
+        self.assertTrue(all(controls[drive].instate(["selected"]) for drive in ("D:\\", "E:\\", "F:\\")))
+        controls["전체 선택"].invoke()
+        self.assertTrue(controls["선택 추가"].instate(["disabled"]))
+        controls["D:\\"].invoke()
+        controls["F:\\"].invoke()
+        controls["선택 추가"].invoke()
+        self.assertEqual(self.store.load().search_roots, ["c:/", "D:\\", "F:\\"])
+
+        dialog = open_dialog()
+        controls = {w.cget("text"): w for w in descendants(dialog) if isinstance(w, (ttk.Button, ttk.Checkbutton))}
+        controls["전체 선택"].invoke()
+        controls["취소"].invoke()
+        self.assertEqual(self.store.load().search_roots, ["c:/", "D:\\", "F:\\"])
+
+    def test_drive_dialog_layout_on_small_work_area_and_high_tk_scaling(self) -> None:
+        self.root.geometry("1080x700+0+0")
+        self.root.deiconify()
+        self.root.update_idletasks()
+        drives = [f"{letter}:\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+        original_scaling = float(self.root.tk.call("tk", "scaling"))
+        self.addCleanup(lambda: self.root.tk.call("tk", "scaling", original_scaling))
+        for scaling, bounds in [(1.33, (0, 0, 1280, 900)), (2.67, (0, 0, 800, 460))]:
+            with self.subTest(scaling=scaling):
+                listed_drives = drives[:10] if scaling == 1.33 else drives
+                self.root.tk.call("tk", "scaling", scaling)
+                with patch("sysmgr.ui.views.projects_view._work_area", return_value=bounds), patch(
+                    "sysmgr.ui.views.projects_view._get_available_drives", return_value=listed_drives
+                ):
+                    self.projects._pick_drive_dialog()
+                dialog = next(child for child in self.root.winfo_children() if isinstance(child, tk.Toplevel))
+                self.root.update()
+                if scaling == 1.33:
+                    self.assertAlmostEqual(
+                        dialog.winfo_x() + dialog.winfo_width() / 2,
+                        self.root.winfo_x() + self.root.winfo_width() / 2,
+                        delta=2,
+                    )
+                    self.assertAlmostEqual(
+                        dialog.winfo_y() + dialog.winfo_height() / 2,
+                        self.root.winfo_y() + self.root.winfo_height() / 2,
+                        delta=2,
+                    )
+                button_names = [w for w in descendants(dialog) if isinstance(w, ttk.Button)]
+                self.assertEqual({w.cget("text") for w in button_names}, {"선택 추가", "취소"})
+                for button in button_names:
+                    self.assertTrue(button.winfo_ismapped())
+                    self.assertGreaterEqual(button.winfo_height(), button.winfo_reqheight())
+                    self.assertLessEqual(button.winfo_rooty() + button.winfo_height(), dialog.winfo_rooty() + dialog.winfo_height())
+                scrolling = next(w for w in descendants(dialog) if isinstance(w, ScrollableFrame))
+                self.assertEqual(len(scrolling.inner.winfo_children()), len(listed_drives))
+                self.assertGreater(scrolling.canvas.winfo_height(), 1)
+                self.assertLess(scrolling.canvas.yview()[1], 1.0)
+                self.assertTrue(scrolling.v_scroll.winfo_ismapped())
+                if scaling == 1.33:
+                    width, height = dialog.winfo_width(), dialog.winfo_height()
+                    self.assertEqual(dialog.resizable(), (False, True))
+                    grip = next(w for w in descendants(dialog) if isinstance(w, ttk.Sizegrip))
+                    self.assertTrue(grip.winfo_ismapped())
+                    x, y = grip.winfo_rootx(), grip.winfo_rooty()
+                    grip.event_generate("<Button-1>", rootx=x, rooty=y)
+                    grip.event_generate("<B1-Motion>", rootx=x, rooty=y + 220)
+                    grip.event_generate("<ButtonRelease-1>", rootx=x, rooty=y + 220)
+                    self.root.update()
+                    self.assertEqual(dialog.winfo_width(), width)
+                    self.assertGreater(dialog.winfo_height(), height)
+                    self.assertEqual(scrolling.canvas.yview(), (0.0, 1.0))
+                    self.assertFalse(scrolling.v_scroll.winfo_ismapped())
+                    dialog.geometry(f"{width}x{height}")
+                    self.root.update()
+                    self.assertTrue(scrolling.v_scroll.winfo_ismapped())
+                dialog.destroy()
 
 
 if __name__ == "__main__":

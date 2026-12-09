@@ -356,7 +356,7 @@ class MainWindow:
     def export_to_excel(self) -> None:
         """현재 스냅샷을 6개 시트 엑셀(.xlsx) 파일로 저장한다."""
         if self.snapshot is None:
-            messagebox.showinfo("엑셀 내려받기", "먼저 시스템 조회를 실행해 주세요.")
+            messagebox.showinfo("엑셀 내려받기", "먼저 시스템 조회를 실행해 주세요.", parent=self.root)
             return
 
         hostname = self.snapshot.system_info.hostname if self.snapshot.system_info else "PC"
@@ -365,6 +365,7 @@ class MainWindow:
         default_name = f"시스템점검결과_{safe_host}_{stamp}.xlsx"
 
         file_path = filedialog.asksaveasfilename(
+            parent=self.root,
             title="엑셀 파일로 저장",
             defaultextension=".xlsx",
             initialfile=default_name,
@@ -376,9 +377,9 @@ class MainWindow:
         try:
             saved = export_snapshot_to_excel(self.snapshot, file_path)
             self.status_var.set(f"엑셀 저장 완료: {saved.name}")
-            messagebox.showinfo("엑셀 내려받기 완료", f"조회 결과를 저장했습니다.\n\n{saved}")
+            messagebox.showinfo("엑셀 내려받기 완료", f"조회 결과를 저장했습니다.\n\n{saved}", parent=self.root)
         except Exception as exc:
-            messagebox.showerror("엑셀 저장 오류", f"엑셀 파일을 저장하는 중 오류가 발생했습니다.\n\n{exc}")
+            messagebox.showerror("엑셀 저장 오류", f"엑셀 파일을 저장하는 중 오류가 발생했습니다.\n\n{exc}", parent=self.root)
 
 
 def run_gui(auto_scan: bool = True) -> None:

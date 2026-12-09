@@ -82,6 +82,7 @@ class DevEnvItem:
     service_status: str = "-"
     notes: str = ""
     is_tool_runtime: bool = False
+    registered_version: str = "-"
 
 
 @dataclass

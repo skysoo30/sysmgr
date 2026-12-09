@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
+import ntpath
 import string
+import sys
 import tkinter as tk
+from ctypes import wintypes
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Optional
@@ -22,6 +26,56 @@ def _get_available_drives() -> list[str]:
         if root.exists():
             drives.append(str(root))
     return drives
+
+
+def _work_area(window: tk.Misc) -> tuple[int, int, int, int]:
+    """메인 창이 있는 모니터에서 작업 표시줄을 제외한 영역을 구한다."""
+    if sys.platform == "win32":
+        try:
+            import win32api
+        except ImportError:
+            pass
+        else:
+            try:
+                monitor = win32api.MonitorFromWindow(window.winfo_id(), 2)  # MONITOR_DEFAULTTONEAREST
+                return win32api.GetMonitorInfo(monitor)["Work"]
+            except win32api.error:
+                pass
+    x, y = window.winfo_vrootx(), window.winfo_vrooty()
+    return x, y, x + window.winfo_vrootwidth(), y + window.winfo_vrootheight()
+
+
+def _set_drive_caption_color(dialog: tk.Toplevel) -> None:
+    if sys.platform != "win32":
+        return
+    get_ancestor = ctypes.windll.user32.GetAncestor
+    get_ancestor.argtypes = (wintypes.HWND, wintypes.UINT)
+    get_ancestor.restype = wintypes.HWND
+    hwnd = get_ancestor(dialog.winfo_id(), 2)  # GA_ROOT
+    rgb = dialog.winfo_rgb("#D6E7FF")
+    color = wintypes.DWORD(sum((component >> 8) << (8 * i) for i, component in enumerate(rgb)))
+    set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+    set_attribute.argtypes = (wintypes.HWND, wintypes.DWORD, wintypes.LPCVOID, wintypes.DWORD)
+    set_attribute(hwnd, 35, ctypes.byref(color), ctypes.sizeof(color))  # DWMWA_CAPTION_COLOR
+
+
+def _drive_checkbox_images(dialog: tk.Toplevel) -> tuple[tk.PhotoImage, ...]:
+    """체크 표시와 오른쪽 여백이 포함된 상태별 이미지를 만든다."""
+    size = max(12, round(dialog.winfo_fpixels("12p")))
+    images = []
+    for border, fill, tick in (
+        ("#8093AB", "#FFFFFF", None),
+        ("#1668D9", "#1668D9", "#FFFFFF"),
+        ("#A8B7C9", "#E3EAF3", "#60758F"),
+    ):
+        image = tk.PhotoImage(master=dialog, width=30, height=16)
+        image.put(border, to=(1, 0, 15, 16))
+        image.put(fill, to=(2, 1, 14, 15))
+        if tick:
+            for x, y in ((4, 7), (5, 8), (6, 9), (7, 10), (8, 9), (9, 8), (10, 7), (11, 6), (12, 5)):
+                image.put(tick, to=(x, y, x + 1, y + 2))
+        images.append(image.zoom(size).subsample(16))
+    return tuple(images)
 
 
 class ProjectsView(ttk.Frame):
@@ -196,7 +250,7 @@ class ProjectsView(ttk.Frame):
         self.on_save_config(self.config_data)
 
     def _add_search_folder(self) -> None:
-        folder = filedialog.askdirectory(title="검색할 폴더 선택")
+        folder = filedialog.askdirectory(parent=self.winfo_toplevel(), title="검색할 폴더 선택")
         if not folder:
             return
         norm = str(Path(folder))
@@ -206,33 +260,135 @@ class ProjectsView(ttk.Frame):
             self._persist_config()
 
     def _pick_drive_dialog(self) -> None:
+        parent = self.winfo_toplevel()
         drives = _get_available_drives()
         if not drives:
-            messagebox.showinfo("드라이브 선택", "사용 가능한 드라이브를 찾지 못했습니다.")
+            messagebox.showinfo("드라이브 선택", "사용 가능한 드라이브를 찾지 못했습니다.", parent=parent)
             return
 
-        dlg = tk.Toplevel(self)
-        dlg.title("검색 대상 드라이브 선택")
-        dlg.geometry("320x260")
-        dlg.transient(self.winfo_toplevel())
-        dlg.grab_set()
+        dialog = tk.Toplevel(parent)
+        dialog.withdraw()
+        dialog.title("검색 대상 드라이브 선택")
+        dialog.transient(parent)
+        dialog.resizable(False, True)
+        background = "#F2F6FD"
+        footer = "#E7EEFC"
+        dialog.configure(bg=background)
+        style = ttk.Style(dialog)
+        style.configure("Drive.TCheckbutton", background=background, padding=(8, 6))
+        style.map("Drive.TCheckbutton", background=[("active", "#E3EDFF")])
+        style.layout("Drive.TCheckbutton", [
+            ("Checkbutton.padding", {"sticky": "nswe", "children": [
+                ("Checkbutton.focus", {"sticky": "w", "children": [("Checkbutton.label", {"sticky": "w"})]}),
+            ]}),
+        ])
+        dialog.drive_checkbox_images = _drive_checkbox_images(dialog)
+        unchecked, checked, registered_image = dialog.drive_checkbox_images
+        checkbox_images = (str(unchecked), "disabled selected", str(registered_image), "selected", str(checked))
+        style.configure("Drive.Primary.TButton", background="#0873EF", padding=(20, 8))
+        style.map("Drive.Primary.TButton", background=[("disabled", "#A6C9F8"), ("active", "#065CCE")])
+        style.configure("Drive.Secondary.TButton", padding=(20, 8))
+        style.configure("Drive.TSizegrip", background=footer)
 
-        tk.Label(dlg, text="검색 대상에 추가할 드라이브를 선택하세요.", font=FONT_BODY_BOLD, pady=8).pack()
-        lb = tk.Listbox(dlg, selectmode="multiple", font=FONT_BODY)
-        lb.pack(fill="both", expand=True, padx=14, pady=4)
-        for d in drives:
-            lb.insert("end", d)
+        content = tk.Frame(dialog, bg=background, padx=20, pady=14)
+        content.grid(row=0, column=0, sticky="nsew")
+        dialog.rowconfigure(0, weight=1)
+        dialog.columnconfigure(0, weight=1)
+        content.columnconfigure(0, weight=1)
+        content.rowconfigure(2, weight=1)
+        left, top, right, bottom = _work_area(parent)
+        width_limit = max(1, right - left - 24)
+        height_limit = max(1, bottom - top - 64)
+
+        tk.Label(
+            content, text="검색 대상에 추가할 드라이브를 선택하세요.", font=FONT_BODY_BOLD,
+            bg="#E4EEFF", fg=COLORS["text"], justify="left", anchor="w", padx=8, pady=6,
+            wraplength=max(1, width_limit - 56),
+        ).grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        select_all = tk.BooleanVar(dialog, False)
+        drive_list = ScrollableFrame(content, bg=background, auto_hide_scrollbar=True)
+        drive_list.grid(row=2, column=0, sticky="nsew", pady=(5, 12))
+        registered = {ntpath.normcase(ntpath.normpath(path)) for path in self.config_data.search_roots}
+        choices = {
+            drive: tk.BooleanVar(dialog, ntpath.normcase(ntpath.normpath(drive)) in registered)
+            for drive in drives
+        }
+        available = [drive for drive, value in choices.items() if not value.get()]
+
+        def sync_selection() -> None:
+            checked_count = sum(choices[drive].get() for drive in available)
+            select_all.set(bool(available) and checked_count == len(available))
+            add_button.state(["!disabled"] if checked_count else ["disabled"])
+
+        def toggle_all() -> None:
+            selected = select_all.get()
+            for drive in available:
+                choices[drive].set(selected)
+            sync_selection()
+
+        all_checkbox = ttk.Checkbutton(
+            content, text="전체 선택", style="Drive.TCheckbutton", image=checkbox_images, compound="left",
+            variable=select_all, command=toggle_all,
+        )
+        all_checkbox.grid(row=1, column=0, sticky="w")
+        for drive, value in choices.items():
+            already_registered = value.get()
+            label = f"{drive} (등록됨)" if already_registered else drive
+            checkbox = ttk.Checkbutton(
+                drive_list.inner, text=label, style="Drive.TCheckbutton", image=checkbox_images, compound="left",
+                variable=value, command=sync_selection,
+            )
+            checkbox.pack(fill="x", pady=2)
+            if already_registered:
+                checkbox.state(["disabled"])
 
         def confirm() -> None:
-            for idx in lb.curselection():
-                drv = lb.get(idx)
-                if drv not in self.config_data.search_roots:
-                    self.config_data.search_roots.append(drv)
-            self._refresh_listboxes()
-            self._persist_config()
-            dlg.destroy()
+            current = {ntpath.normcase(ntpath.normpath(path)) for path in self.config_data.search_roots}
+            selected = [
+                drive for drive in available
+                if choices[drive].get() and ntpath.normcase(ntpath.normpath(drive)) not in current
+            ]
+            if selected:
+                self.config_data.search_roots.extend(selected)
+                self._refresh_listboxes()
+                self._persist_config()
+            dialog.destroy()
 
-        ttk.Button(dlg, text="선택 추가", style="Primary.TButton", command=confirm).pack(pady=10)
+        bottom_bar = tk.Frame(dialog, bg=footer, pady=12)
+        bottom_bar.grid(row=1, column=0, sticky="ew")
+        actions = tk.Frame(bottom_bar, bg=footer)
+        actions.pack()
+        add_button = ttk.Button(actions, text="선택 추가", style="Drive.Primary.TButton", command=confirm)
+        add_button.pack(side="left", padx=(0, 8))
+        cancel_button = ttk.Button(actions, text="취소", style="Drive.Secondary.TButton", command=dialog.destroy)
+        cancel_button.pack(side="left")
+        ttk.Sizegrip(bottom_bar, style="Drive.TSizegrip").place(relx=1, rely=1, anchor="se")
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        if not available:
+            all_checkbox.state(["disabled"])
+        sync_selection()
+
+        dialog.update_idletasks()
+        row_height = drive_list.inner.winfo_children()[0].winfo_reqheight() + 4
+        list_height = row_height * 6
+        drive_list.canvas.configure(width=min(340, max(1, width_limit - 40)), height=list_height,
+                                    yscrollincrement=row_height)
+        dialog.update_idletasks()
+        width = min(dialog.winfo_reqwidth(), width_limit)
+        height = min(dialog.winfo_reqheight(), height_limit)
+        min_height = min(height, dialog.winfo_reqheight() - list_height + 2 * row_height)
+        dialog.minsize(width, min_height)
+        dialog.maxsize(width, height_limit)
+        x = parent.winfo_x() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_y() + (parent.winfo_height() - height) // 2
+        x = max(left, min(x, right - width - 12))
+        y = max(top, min(y, bottom - height - 48))
+        dialog.geometry(f"{width}x{height}+{x}+{y}")
+        dialog.deiconify()
+        dialog.wait_visibility()
+        _set_drive_caption_color(dialog)
+        dialog.grab_set()
+        (all_checkbox if available else cancel_button).focus_set()
 
     def _remove_search_root(self) -> None:
         sel = self.roots_listbox.curselection()
@@ -244,7 +400,9 @@ class ProjectsView(ttk.Frame):
         self._persist_config()
 
     def _add_manual_project(self) -> None:
-        folder = filedialog.askdirectory(title="수동 등록할 프로젝트 또는 가상환경 폴더 선택")
+        folder = filedialog.askdirectory(
+            parent=self.winfo_toplevel(), title="수동 등록할 프로젝트 또는 가상환경 폴더 선택"
+        )
         if not folder:
             return
         norm = str(Path(folder))
@@ -269,6 +427,7 @@ class ProjectsView(ttk.Frame):
             messagebox.showinfo(
                 "검색 대상 선택",
                 "안전한 탐색을 위해 검색 대상 드라이브/폴더를 추가하거나\n프로젝트를 수동으로 추가한 뒤 실행해 주세요.",
+                parent=self.winfo_toplevel(),
             )
             return
         self.on_scan_projects(

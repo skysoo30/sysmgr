@@ -158,8 +158,8 @@ def export_snapshot_to_excel(snapshot: ScanSnapshot, output_path: Path | str) ->
 
     # 4. 개발환경 시트
     ws_dev = wb.create_sheet("개발환경")
-    ws_dev.append(["구분", "제품명", "설치 여부", "버전", "설치 경로", "관련 서비스명", "서비스 상태", "비고"])
-    _style_header_row(ws_dev, 1, 8)
+    ws_dev.append(["구분", "제품명", "설치 여부", "실제 버전", "설치 등록 버전", "설치 경로", "관련 서비스명", "서비스 상태", "비고"])
+    _style_header_row(ws_dev, 1, 9)
     for env in snapshot.dev_envs:
         ws_dev.append(
             [
@@ -167,6 +167,7 @@ def export_snapshot_to_excel(snapshot: ScanSnapshot, output_path: Path | str) ->
                 env.product_name,
                 env.status_text,
                 env.version,
+                env.registered_version,
                 env.install_path,
                 env.service_name,
                 env.service_status,
@@ -174,7 +175,7 @@ def export_snapshot_to_excel(snapshot: ScanSnapshot, output_path: Path | str) ->
             ]
         )
     if snapshot.dev_envs:
-        _style_body_rows(ws_dev, 2, ws_dev.max_row, 8)
+        _style_body_rows(ws_dev, 2, ws_dev.max_row, 9)
     ws_dev.freeze_panes = "A2"
     _autofit_columns(ws_dev)
 

@@ -12,6 +12,7 @@ env/
 /build/
 /dist/
 *.exe
+/SysMgr.exe~RF*.TMP
 
 # 시험 실행 결과 및 PC별 설정
 /test-results*/

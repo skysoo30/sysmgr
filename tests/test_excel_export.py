@@ -10,7 +10,6 @@ from openpyxl import load_workbook
 
 from sysmgr.core.models import (
     INSTALLED,
-    NOT_INSTALLED,
     DevEnvItem,
     DiskInfo,
     InstalledAppItem,
@@ -49,7 +48,7 @@ class TestExcelExport(unittest.TestCase):
             installed_apps=[InstalledAppItem("Git", "2.47.0", "The Git Development Community", "2026-10-01", r"C:\Program Files\Git", "64-bit")],
             dev_envs=[
                 DevEnvItem("Python", "Python", True, INSTALLED, "3.13.14", r"C:\Python313\python.exe"),
-                DevEnvItem("Database", "PostgreSQL", False, NOT_INSTALLED),
+                DevEnvItem("Database", "PostgreSQL", True, INSTALLED, "17.10", registered_version="17.10-2"),
             ],
             projects=[
                 ProjectInfo(
@@ -88,6 +87,9 @@ class TestExcelExport(unittest.TestCase):
             self.assertEqual(wb["Windows 업데이트"]["A2"].value, "KB5048685")
             self.assertEqual(wb["설치 프로그램"]["A2"].value, "Git")
             self.assertEqual(wb["개발환경"]["B2"].value, "Python")
+            self.assertEqual([wb["개발환경"].cell(1, col).value for col in (4, 5)], ["실제 버전", "설치 등록 버전"])
+            self.assertEqual([wb["개발환경"].cell(3, col).value for col in (4, 5)], ["17.10", "17.10-2"])
+            self.assertEqual(wb["개발환경"]["E2"].value, "-")
             self.assertEqual(wb["프로젝트 정보"]["A2"].value, "portal")
             self.assertEqual(wb["프로젝트별 라이브러리"].max_row, 3)
 

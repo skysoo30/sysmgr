@@ -75,7 +75,7 @@ class DevEnvView(ttk.Frame):
 
         tk.Label(
             filter_bar,
-            text="※ 관리 도구 내장 Python은 제외하고 실제 PC 환경만 조회합니다.",
+            text="※ 프로젝트 가상환경과 관리 도구 자체 Python은 제외합니다.",
             bg=COLORS["surface_alt"],
             fg=COLORS["text_muted"],
             font=FONT_SMALL,
@@ -87,7 +87,8 @@ class DevEnvView(ttk.Frame):
                 ColumnDef("category", "구분", width=110, anchor="w"),
                 ColumnDef("product", "제품명", width=180, anchor="w"),
                 ColumnDef("status", "설치 여부", width=90, anchor="center"),
-                ColumnDef("version", "설치 버전", width=130, anchor="w"),
+                ColumnDef("version", "실제 버전", width=130, anchor="w"),
+                ColumnDef("registered_version", "설치 등록 버전", width=130, anchor="w"),
                 ColumnDef("path", "설치 경로", width=290, anchor="w"),
                 ColumnDef("svc_name", "관련 서비스명", width=150, anchor="w"),
                 ColumnDef("svc_status", "서비스 상태", width=150, anchor="w"),
@@ -126,6 +127,7 @@ class DevEnvView(ttk.Frame):
                     item.product_name,
                     item.status_text,
                     item.version,
+                    item.registered_version,
                     item.install_path,
                     item.service_name,
                     item.service_status,

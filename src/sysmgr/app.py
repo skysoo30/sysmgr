@@ -27,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
             "updates_count": len(snap.updates),
             "installed_apps_count": len(snap.installed_apps),
             "dev_env_installed": [
-                {"product": d.product_name, "version": d.version, "path": d.install_path, "service": d.service_status}
+                {
+                    "product": d.product_name, "version": d.version, "registered_version": d.registered_version,
+                    "path": d.install_path, "service": d.service_status,
+                }
                 for d in snap.dev_envs
                 if d.installed
             ],

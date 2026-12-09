@@ -97,7 +97,7 @@ def get_tool_runtime_roots() -> set[str]:
     """관리 도구 자체에 포함된 Python/가상환경/임시 추출 경로를 반환한다.
 
     실제 PC에 설치된 Python(예: C:\\Python313)은 제외 대상에 넣지 않고,
-    PyInstaller 번들 경로(_MEIPASS, frozen exe 폴더) 또는 도구가 실행 중인
+    PyInstaller 단일 실행 파일과 추출 경로(_MEIPASS) 또는 도구가 실행 중인
     전용 가상환경(sys.prefix != sys.base_prefix)만 도구 런타임으로 식별한다.
     """
     roots: set[str] = set()
@@ -106,7 +106,6 @@ def get_tool_runtime_roots() -> set[str]:
     if is_frozen:
         exe_path = Path(sys.executable)
         roots.add(_normalize_path(exe_path))
-        roots.add(_normalize_path(exe_path.parent))
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             roots.add(_normalize_path(meipass))
