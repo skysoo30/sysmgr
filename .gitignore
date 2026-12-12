@@ -13,9 +13,16 @@ env/
 /dist/
 *.exe
 /SysMgr.exe~RF*.TMP
+*.[Tt][Mm][Pp]
+*.temp
+*.swp
+*.swo
+*~
+/tests.zip
 
 # 시험 실행 결과 및 PC별 설정
 /test-results*/
+test-results-*/
 /screenshots/
 *.log
 *.xlsx
@@ -28,6 +35,7 @@ env/
 *.webp
 config.json
 config.local.*
+patch_cache*.json
 self-check*.json
 .vscode/
 .idea/

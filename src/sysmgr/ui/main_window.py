@@ -13,9 +13,11 @@ from sysmgr.core.config_store import AppConfig, ConfigStore
 from sysmgr.core.interfaces import ProgressCallback
 from sysmgr.core.models import ProjectInfo, ScanSnapshot
 from sysmgr.exporters.excel_exporter import export_snapshot_to_excel
+from sysmgr.services.patch_service import PatchCache
 from sysmgr.services.scan_service import ScanService
 from sysmgr.ui.theme import COLORS, FONT_BODY, FONT_BODY_BOLD, FONT_SMALL, FONT_TITLE, apply_theme, enable_windows_dpi_awareness
 from sysmgr.ui.views.dev_env_view import DevEnvView
+from sysmgr.ui.views.patch_view import PatchView
 from sysmgr.ui.views.projects_view import ProjectsView
 from sysmgr.ui.views.system_view import SystemView
 from sysmgr.ui.views.updates_apps_view import UpdatesAppsView
@@ -154,6 +156,7 @@ class MainWindow:
             ("updates_apps", "2. 업데이트 · 설치 프로그램"),
             ("dev_env", "3. 개발 · 서버 환경"),
             ("projects", "4. 개별 프로젝트"),
+            ("patches", "5. 보안 패치 관리"),
         ]
         for key, label in nav_items:
             btn = ttk.Button(
@@ -182,6 +185,9 @@ class MainWindow:
         self.content_area = tk.Frame(body, bg=COLORS["bg"])
         self.content_area.pack(side="left", fill="both", expand=True)
 
+        self.patch_view = PatchView(
+            self.content_area, PatchCache(self.config_store.config_path.with_name("patch_cache.json")),
+        )
         self.views: dict[str, ttk.Frame] = {
             "system": SystemView(self.content_area, on_copy=self._notify_status),
             "updates_apps": UpdatesAppsView(self.content_area, on_copy=self._notify_status),
@@ -193,6 +199,7 @@ class MainWindow:
                 on_scan_projects=self.start_project_scan,
                 on_copy=self._notify_status,
             ),
+            "patches": self.patch_view,
         }
 
     def _switch_view(self, view_key: str) -> None:
@@ -320,6 +327,7 @@ class MainWindow:
         self.views["updates_apps"].update_data(snapshot.updates, snapshot.installed_apps)  # type: ignore[attr-defined]
         self.views["dev_env"].update_data(snapshot.dev_envs)  # type: ignore[attr-defined]
         self.views["projects"].update_data(snapshot.projects)  # type: ignore[attr-defined]
+        self.patch_view.update_data(snapshot)
         if not self._is_busy:
             self.export_btn.configure(state="normal")
 
@@ -351,6 +359,7 @@ class MainWindow:
             )
         self.snapshot.projects = projects
         self.views["projects"].update_data(projects)  # type: ignore[attr-defined]
+        self.patch_view.update_data(self.snapshot)
         self.status_var.set(f"프로젝트 탐색 완료 ({len(projects)}건)")
 
     def export_to_excel(self) -> None:

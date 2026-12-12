@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
 
-from sysmgr.core.models import UNKNOWN, DevEnvItem
+from sysmgr.core.models import NOT_INSTALLED, UNKNOWN, DevEnvItem
 from sysmgr.ui.theme import COLORS, FONT_BODY_BOLD, FONT_SMALL, FONT_SUBTITLE
 from sysmgr.ui.widgets.sortable_table import ColumnDef, SortableTable
 
@@ -17,7 +17,7 @@ class DevEnvView(ttk.Frame):
     def __init__(self, master, on_copy: Optional[Callable[[str], None]] = None) -> None:
         super().__init__(master, style="TFrame")
         self._all_items: list[DevEnvItem] = []
-        self.filter_var = tk.StringVar(value="all")
+        self.filter_var = tk.StringVar(value="installed")
 
         card = tk.Frame(
             self,
@@ -112,7 +112,7 @@ class DevEnvView(ttk.Frame):
         for item in self._all_items:
             if mode == "installed" and not item.installed:
                 continue
-            if mode == "not_installed" and item.installed:
+            if mode == "not_installed" and (item.installed or item.status_text != NOT_INSTALLED):
                 continue
             if mode == "service" and item.service_name in ("-", "", UNKNOWN):
                 continue

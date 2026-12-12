@@ -36,6 +36,23 @@ FONT_SUBTITLE = (FONT_FAMILY, 11, "bold")
 FONT_KPI = (FONT_FAMILY, 15, "bold")
 
 
+def monitor_work_area(window) -> tuple[int, int, int, int]:
+    """창이 위치한 모니터의 작업 표시줄을 제외한 영역."""
+    if sys.platform == "win32":
+        try:
+            import win32api
+        except ImportError:
+            pass
+        else:
+            try:
+                monitor = win32api.MonitorFromWindow(window.winfo_id(), 2)
+                return win32api.GetMonitorInfo(monitor)["Work"]
+            except win32api.error:
+                pass
+    x, y = window.winfo_vrootx(), window.winfo_vrooty()
+    return x, y, x + window.winfo_vrootwidth(), y + window.winfo_vrootheight()
+
+
 def enable_windows_dpi_awareness() -> None:
     """Windows 고해상도(High-DPI) 환경에서 글꼴 흐림 현상을 방지한다."""
     if sys.platform != "win32":

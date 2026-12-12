@@ -12,6 +12,8 @@ from unittest.mock import patch
 from sysmgr.core.config_store import ConfigStore
 from sysmgr.core.models import (
     INSTALLED,
+    NOT_INSTALLED,
+    UNKNOWN,
     DevEnvItem,
     DiskInfo,
     InstalledAppItem,
@@ -69,7 +71,12 @@ class TestGuiSmoke(unittest.TestCase):
                     ],
                     dev_envs=[
                         DevEnvItem("Python", "Python", True, INSTALLED, "3.13.14", r"C:\Python313\python.exe"),
-                        DevEnvItem("Database", "PostgreSQL", True, INSTALLED, "17.10", registered_version="17.10-2"),
+                        DevEnvItem(
+                            "Database", "PostgreSQL", True, INSTALLED, "17.10",
+                            service_name="postgresql-test", registered_version="17.10-2",
+                        ),
+                        DevEnvItem("Runtime", "Java", False, NOT_INSTALLED),
+                        DevEnvItem("Runtime", "Node.js", False, UNKNOWN, version=UNKNOWN),
                     ],
                     projects=[
                         ProjectInfo(
@@ -90,7 +97,28 @@ class TestGuiSmoke(unittest.TestCase):
                 win.apply_snapshot(snapshot)
                 root.update_idletasks()
 
-                dev_table = win.views["dev_env"].table
+                dev_view = win.views["dev_env"]
+                dev_table = dev_view.table
+
+                def shown_products():
+                    return [dev_table.tree.set(row, "product") for row in dev_table.tree.get_children()]
+
+                filters = {
+                    button.cget("value"): button
+                    for button in descendants(dev_view)
+                    if isinstance(button, ttk.Radiobutton)
+                }
+                self.assertEqual(dev_view.filter_var.get(), "installed")
+                self.assertEqual(shown_products(), ["Python", "PostgreSQL"])
+                for mode, expected in (
+                    ("all", ["Python", "PostgreSQL", "Java", "Node.js"]),
+                    ("not_installed", ["Java"]),
+                    ("service", ["PostgreSQL"]),
+                    ("installed", ["Python", "PostgreSQL"]),
+                ):
+                    with self.subTest(mode=mode):
+                        filters[mode].invoke()
+                        self.assertEqual(shown_products(), expected)
                 dev_table.search_var.set("17.10-2")
                 row, = dev_table.tree.get_children()
                 self.assertEqual(dev_table.tree.item(row, "values")[3:5], ("17.10", "17.10-2"))

@@ -47,13 +47,41 @@ def main(argv: list[str] | None = None) -> int:
 
     if "--smoke-gui" in args:
         import tkinter as tk
+        from sysmgr.core.models import LibraryItem, ProjectInfo, ScanSnapshot
+        from sysmgr.services.patch_service import product_rows
         from sysmgr.ui.main_window import MainWindow
         from sysmgr.ui.theme import enable_windows_dpi_awareness
 
         enable_windows_dpi_awareness()
         root = tk.Tk()
-        win = MainWindow(root, auto_scan=True)
+        win = MainWindow(root, auto_scan=False)
+        snapshot = ScanSnapshot(projects=[
+            ProjectInfo("SmokeProject", "SmokeProject", venv_path="SmokeProject/.venv",
+                        libraries=[LibraryItem("Django", "5.1.4")]),
+        ])
+        try:
+            win.patch_view.update_data(snapshot)
+            win.nav_buttons["patches"].invoke()
+            view = win.patch_view
+            view.notebook.select(view.projects)
+            root.update()
+            detail = view.show_details(product_rows(snapshot)[0])
+            root.update()
+            if not detail.winfo_ismapped():
+                raise tk.TclError("보안 패치 상세 창이 표시되지 않았습니다.")
+            detail.destroy()
+            view.notebook.select(view.guide)
+            root.update()
+            if not view.guide.winfo_ismapped():
+                raise tk.TclError("보안패치 안내 탭이 표시되지 않았습니다.")
+            win._switch_view("system")
+        except tk.TclError as error:
+            if sys.stderr is not None:
+                print(str(error), file=sys.stderr)
+            root.destroy()
+            return 1
         # 초기 스캔이 시작되고 GUI가 오류 없이 렌더링된 후 정상 종료 검증
+        root.after(150, win.start_full_scan)
         root.after(4000, root.destroy)
         root.mainloop()
         return 0 if win is not None else 1

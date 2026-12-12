@@ -15,6 +15,7 @@ from typing import Callable, Optional
 from sysmgr.core.config_store import AppConfig
 from sysmgr.core.models import ProjectInfo
 from sysmgr.ui.theme import COLORS, FONT_BODY, FONT_BODY_BOLD, FONT_SMALL, FONT_SUBTITLE
+from sysmgr.ui.theme import monitor_work_area as _work_area
 from sysmgr.ui.widgets.project_card import ProjectCard
 from sysmgr.ui.widgets.scrollable_frame import ScrollableFrame
 
@@ -26,23 +27,6 @@ def _get_available_drives() -> list[str]:
         if root.exists():
             drives.append(str(root))
     return drives
-
-
-def _work_area(window: tk.Misc) -> tuple[int, int, int, int]:
-    """메인 창이 있는 모니터에서 작업 표시줄을 제외한 영역을 구한다."""
-    if sys.platform == "win32":
-        try:
-            import win32api
-        except ImportError:
-            pass
-        else:
-            try:
-                monitor = win32api.MonitorFromWindow(window.winfo_id(), 2)  # MONITOR_DEFAULTTONEAREST
-                return win32api.GetMonitorInfo(monitor)["Work"]
-            except win32api.error:
-                pass
-    x, y = window.winfo_vrootx(), window.winfo_vrooty()
-    return x, y, x + window.winfo_vrootwidth(), y + window.winfo_vrootheight()
 
 
 def _set_drive_caption_color(dialog: tk.Toplevel) -> None:
